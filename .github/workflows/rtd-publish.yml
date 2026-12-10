@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Queue a Read the Docs latest build
+      - name: Queue Read the Docs latest and stable builds
         env:
           RTD_WEBHOOK_URL: ${{ vars.RTD_WEBHOOK_URL }}
           RTD_WEBHOOK_TOKEN: ${{ secrets.RTD_WEBHOOK_TOKEN }}
@@ -25,10 +25,20 @@ jobs:
             exit 1
           fi
           : "${RTD_WEBHOOK_TOKEN:?Set the RTD_WEBHOOK_TOKEN repository secret.}"
-          response=$(printf '%s' "$RTD_WEBHOOK_TOKEN" | curl --fail --silent --show-error --max-time 30 \
-            --data-urlencode 'token@-' --data 'branches=dev' --data 'default_branch=dev' "$RTD_WEBHOOK_URL")
-          if ! jq -e '.build_triggered == true and (.versions | index("latest") != null)' <<< "$response" >/dev/null; then
-            echo 'Read the Docs did not queue a build for latest.' >&2
+          stable_identifier=$(curl --fail --silent --show-error --max-time 30 \
+            'https://app.readthedocs.org/api/v3/projects/mindie-sd/versions/stable/' | \
+            jq -er 'select(.active == true) | .identifier | strings | select(length > 0)') || {
+            echo 'Could not resolve the active Read the Docs stable version.' >&2
+            exit 1
+          }
+          # The generic webhook matches automatic versions by identifier.
+          response=$(jq -cn --arg stable "$stable_identifier" \
+            '{token: env.RTD_WEBHOOK_TOKEN, branches: (["dev", $stable] | unique), default_branch: "dev"}' | \
+            curl --fail --silent --show-error --max-time 30 \
+              -H 'Content-Type: application/json' --data-binary @- "$RTD_WEBHOOK_URL")
+          if ! jq -e '.build_triggered == true and (.versions | (index("latest") != null and index("stable") != null))' \
+            <<< "$response" >/dev/null; then
+            echo 'Read the Docs did not queue both latest and stable.' >&2
             exit 1
           fi
-          echo 'Read the Docs queued a build for latest. Verify publication on the project Builds page.'
+          echo 'Read the Docs queued latest and stable. Verify publication on the project Builds page.'
